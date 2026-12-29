@@ -10,16 +10,36 @@ import java.nio.charset.StandardCharsets;
 
 public class MainActivity extends Activity {
   private ValueCallback<Uri[]> picker;
+  static WebView web;
+  static void send(String c) { if (web != null) web.post(() -> web.evaluateJavascript("cmd('" + c + "')", null)); }
 
   @Override protected void onCreate(Bundle b) {
     super.onCreate(b);
+    if (android.os.Build.VERSION.SDK_INT >= 33) requestPermissions(new String[]{"android.permission.POST_NOTIFICATIONS"}, 2);
     WebView w = new WebView(this);
+    web = w;
+    w.addJavascriptInterface(new Object() {
+      @JavascriptInterface public void update(String t, String a, boolean playing, int pos, int dur, String art) {
+        startForegroundService(new Intent(MainActivity.this, PlayerService.class).putExtra("t", t).putExtra("a", a)
+            .putExtra("on", playing).putExtra("pos", pos).putExtra("dur", dur).putExtra("art", art));
+      }
+    }, "Native");
     setContentView(w);
     w.getSettings().setJavaScriptEnabled(true);
     w.getSettings().setDomStorageEnabled(true);
     w.getSettings().setMediaPlaybackRequiresUserGesture(false);
     w.setWebViewClient(new WebViewClient() {
+      @Override public WebResourceResponse shouldInterceptRequest(WebView v, WebResourceRequest r) {
+        String host = String.valueOf(r.getUrl().getHost());
+        if (!host.endsWith("mzstatic.com") && !host.startsWith("audio-ssl")) return null;
+        try {
+          java.net.URLConnection c = new java.net.URL(r.getUrl().toString()).openConnection();
+          java.util.Map<String, String> h = java.util.Collections.singletonMap("Access-Control-Allow-Origin", "*");
+          return new WebResourceResponse(c.getContentType(), null, 200, "OK", h, c.getInputStream());
+        } catch (IOException e) { return null; }
+      }
       @Override public boolean shouldOverrideUrlLoading(WebView v, WebResourceRequest r) {
+        if (!r.isForMainFrame()) return false;
         startActivity(new Intent(Intent.ACTION_VIEW, r.getUrl()));
         return true;
       }
@@ -54,4 +74,12 @@ public class MainActivity extends Activity {
     picker.onReceiveValue(uris);
     picker = null;
   }
+
+  @Override protected void onDestroy() {
+    web = null;
+    stopService(new Intent(this, PlayerService.class));
+    super.onDestroy();
+  }
+
+  @Override public void onBackPressed() { moveTaskToBack(true); }
 }
